@@ -1,21 +1,34 @@
-# Label-driven release workflow
+# Label-driven release bot
 
+A local Python bot that watches PR comments in this repository and runs the release workflow.
 Approvals are simulated with PR labels: `Dev approval`, `QA approval`, `PM approval`.
-Commands are PR comments. Everything runs as GitHub Actions in this repository.
+Deployments are simulated by the GitHub Actions workflow `.github/workflows/deploy.yml`.
 
 | Step | Who | Action |
 |---|---|---|
 | 1 | Dev | Open PR1 (feature branch into `main`); add label `Dev approval` |
-| 2 | Dev | Comment `/proceed qa`: runs unit tests, checks Dev approval, opens and merges PR2 into `staging`, deploys to QA, notifies stakeholders for UAT |
+| 2 | Dev | Comment `/proceed qa`: bot runs `scripts/test.sh`, checks Dev approval, opens and merges PR2 into `staging`, triggers the QA deploy, which notifies stakeholders for UAT |
 | 3 | QA / PM | Test on QA; add labels `QA approval` and `PM approval` |
-| 4 | Dev | Comment `/proceed prod`: checks the PR head equals the version deployed to QA and that all three labels exist, merges PR1 into `main`, deploys to PROD |
-| – | Dev | Comment `/rollback` on a merged PR: reverts it on `main` and redeploys PROD |
+| 4 | Dev | Comment `/proceed prod`: bot checks the PR head equals the version deployed to QA and that all three labels exist, merges PR1 into `main`, triggers the PROD deploy |
+| – | Dev | Comment `/rollback` on a merged PR: bot reverts it on `main` and redeploys PROD |
 
-New commits on PR1 remove all approval labels.
+Only users with write access can run commands. New commits on a PR remove its approval labels
+(`reset-approvals.yml`). The bot polls GitHub, so no public URL or tunnel is needed.
 
 ## One-time setup
-1. Create the `staging` branch from `main`.
-2. Run the "Setup labels" workflow (Actions tab).
-3. Settings > Actions > General > Workflow permissions: "Read and write", and enable "Allow GitHub Actions to create and approve pull requests".
-4. Create environments `qa` and `prod` (optional protection rules).
-5. Replace `scripts/test.sh` with the real unit tests.
+1. Push this repo to GitHub; create the `staging` branch from `main`.
+2. Run the "Setup labels" workflow (Actions tab). Create environments `qa` and `prod`.
+3. Create a fine-grained personal access token for this repository with read/write on
+   Contents, Pull requests, Issues and Actions. Use a dedicated bot account if you want
+   the bot's comments to be distinguishable from yours; the bot ignores its own comments.
+4. Configure and run:
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env        # fill in GITHUB_TOKEN
+set -a; source .env; set +a
+.venv/bin/python -m release_bot.main
+```
+
+The bot ignores comments created before it first started. State is kept in `.release_bot_state.json`.
+Replace `scripts/test.sh` with the real unit tests. Run the bot's own tests with `.venv/bin/pytest`.
