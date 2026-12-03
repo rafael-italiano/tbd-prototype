@@ -1,5 +1,4 @@
 import base64
-import re
 import subprocess
 import tempfile
 
@@ -8,7 +7,6 @@ from .github import GitHub, GitHubError
 from .testrunner import run_unit_tests
 
 DEV, QA, PM = "Dev approval", "QA approval", "PM approval"
-MARKER_RE = re.compile(r"<!-- qa-deploy sha=([0-9a-f]{40}) -->")
 WRITE_LEVELS = {"admin", "maintain", "write"}
 
 
@@ -22,8 +20,9 @@ def parse_command(body: str) -> str | None:
 
 
 class Bot:
-    def __init__(self, gh: GitHub, cfg: Config):
+    def __init__(self, gh: GitHub, cfg: Config, state: dict, save):
         self.gh, self.cfg = gh, cfg
+        self.state, self.save = state, save
         self.login = gh.me()
 
     # ----- dispatch -----
@@ -60,8 +59,8 @@ class Bot:
             return
         gh.request("PUT", f"/repos/{cfg.repo}/pulls/{pr2}/merge",
                    json={"merge_method": "merge", "sha": sha})
-        gh.comment(n, f"Unit tests passed and `{DEV}` verified. PR #{pr2} merged into "
-                      f"`{cfg.staging_branch}`. Deploying to QA.\n<!-- qa-deploy sha={sha} -->")
+        self.state.setdefault("qa_sha", {})[str(n)] = sha
+        self.save()
         gh.dispatch_deploy("qa", cfg.staging_branch, n)
 
     def _open_staging_pr(self, n: int, title: str, ref: str) -> int | None:
@@ -103,17 +102,10 @@ class Bot:
 
         gh.request("PUT", f"/repos/{cfg.repo}/pulls/{n}/merge",
                    json={"merge_method": "merge", "sha": pr["head"]["sha"]})
-        gh.comment(n, f"Checks passed. Merged into `{cfg.main_branch}`. Deploying to PROD.")
         gh.dispatch_deploy("prod", cfg.main_branch, n)
 
     def _last_qa_sha(self, n: int) -> str | None:
-        sha = None
-        for c in self.gh.paginate(f"/repos/{self.cfg.repo}/issues/{n}/comments"):
-            if c["user"]["login"] == self.login:
-                m = MARKER_RE.search(c["body"])
-                if m:
-                    sha = m.group(1)
-        return sha
+        return self.state.get("qa_sha", {}).get(str(n))
 
     # ----- rollback -----
     def rollback(self, n: int) -> None:
@@ -145,5 +137,4 @@ class Bot:
             gh.request("DELETE", f"/repos/{cfg.repo}/git/refs/heads/{branch}")
         except GitHubError:
             pass
-        gh.comment(n, f"Rollback merged into `{cfg.main_branch}` (#{rb['number']}). Redeploying PROD.")
         gh.dispatch_deploy("prod", cfg.main_branch, n)
