@@ -25,7 +25,11 @@ class GitHub:
         r = self.s.request(method, url, timeout=30, **kw)
         if not r.ok:
             try:
-                msg = r.json().get("message", r.text)
+                body = r.json()
+                msg = body.get("message", r.text)
+                details = [e.get("message") or e.get("code") for e in body.get("errors", []) if isinstance(e, dict)]
+                if details:
+                    msg += " (" + "; ".join(str(d) for d in details) + ")"
             except ValueError:
                 msg = r.text
             raise GitHubError(r.status_code, msg)
