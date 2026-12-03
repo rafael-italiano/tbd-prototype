@@ -14,9 +14,11 @@ log = logging.getLogger("release_bot")
 def load_state(path: str) -> dict:
     if os.path.exists(path):
         with open(path) as f:
-            return json.load(f)
+            state = json.load(f)
+        state.setdefault("qa_sha", {})
+        return state
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return {"started_at": now, "since": now, "processed": []}
+    return {"started_at": now, "since": now, "processed": [], "qa_sha": {}}
 
 
 def save_state(path: str, state: dict) -> None:
@@ -59,8 +61,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = Config.from_env()
     gh = GitHub(cfg.token, cfg.repo)
-    bot = Bot(gh, cfg)
     state = load_state(cfg.state_file)
+    bot = Bot(gh, cfg, state, lambda: save_state(cfg.state_file, state))
     log.info("Watching %s as %s (ignoring comments before %s)", cfg.repo, bot.login, state["started_at"])
     try:
         while True:
