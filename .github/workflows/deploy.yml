@@ -1,0 +1,63 @@
+name: Deploy (simulated)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: qa or prod
+        required: true
+        type: string
+      ref:
+        description: Git ref or SHA to deploy
+        required: true
+        type: string
+      pr_number:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [qa, prod]
+        required: true
+      ref:
+        required: true
+        default: main
+      pr_number:
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Simulate deployment
+        run: |
+          echo "Deploying $(git rev-parse --short HEAD) to ${{ inputs.environment }}..."
+          sleep 5
+          echo "Deployment to ${{ inputs.environment }} complete."
+      - name: Notify
+        if: inputs.pr_number != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const env = '${{ inputs.environment }}';
+            const body = env === 'qa'
+              ? 'Deployed to **QA**. QA can start testing. Stakeholders: UAT is ready. Apply the `QA approval` and `PM approval` labels when finished, then comment `/proceed prod`.'
+              : 'Deployed to **PROD**. Comment `/rollback` to revert.';
+            await github.rest.issues.createComment({
+              ...context.repo, issue_number: Number('${{ inputs.pr_number }}'), body,
+            });

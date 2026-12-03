@@ -1,0 +1,62 @@
+name: Command /rollback
+
+# Reverts the merge commit of a merged PR on main and redeploys PROD.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: proceed-${{ github.event.issue.number }}
+
+jobs:
+  revert:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/rollback')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        id: check
+        with:
+          script: |
+            const fail = async (msg) => {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body: msg });
+              core.setFailed(msg);
+            };
+            const { data: perm } = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...context.repo, username: context.payload.comment.user.login });
+            if (!['admin', 'maintain', 'write'].includes(perm.permission)) return fail('Only collaborators with write access can run this command.');
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: context.issue.number });
+            if (!pr.merged || pr.base.ref !== 'main') return fail('Rollback only applies to PRs already merged into `main`.');
+            core.setOutput('merge_sha', pr.merge_commit_sha);
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Revert and merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ steps.check.outputs.merge_sha }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="rollback/pr-${PR}"
+          git checkout -b "$branch"
+          git revert -m 1 --no-edit "$MERGE_SHA"
+          git push origin "$branch"
+          url=$(gh pr create --base main --head "$branch" \
+            --title "Rollback PR #${PR}" --body "Automated revert of #${PR}.")
+          gh pr merge "$url" --merge --delete-branch
+          gh pr comment "$PR" --body "Rollback merged into \`main\` (${url}). Redeploying PROD."
+
+  deploy-prod:
+    needs: revert
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+      ref: main
+      pr_number: ${{ github.event.issue.number }}
